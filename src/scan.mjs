@@ -321,6 +321,16 @@ async function piSection() {
   };
 }
 
+// Claude Code keeps its plugin checkouts and marketplace metadata under
+// ~/.claude/plugins. List what is actually there so it shows up in inventory.
+async function claudePluginsSection() {
+  const root = path.join(HOME, ".claude", "plugins");
+  const entries = (await listDir(root))
+    .filter((e) => !e.name.startsWith("."))
+    .map((e) => ({ name: e.name, path: path.join(root, e.name), dir: e.isDirectory(), link: e.isSymbolicLink() }));
+  return { root, exists: existsSync(root), entries };
+}
+
 // A link whose target is gone is what an uninstalled plugin leaves behind.
 async function brokenLinks(root) {
   const out = [];
@@ -394,7 +404,7 @@ function finding(id, severity, title, detail, items, fix) {
 export async function scan() {
   const cfg = configDir();
   const library = await readJson(path.join(cfg, "library.json"));
-  const [plugins, providers, mcp, skills, disk, assets, pi] = await Promise.all([
+  const [plugins, providers, mcp, skills, disk, assets, pi, claudePlugins] = await Promise.all([
     pluginsSection(cfg),
     providersSection(cfg),
     mcpSection(cfg),
@@ -402,6 +412,7 @@ export async function scan() {
     diskSection(cfg),
     assetsSection(cfg),
     piSection(),
+    claudePluginsSection(),
   ]);
   const instructions = await instructionSection(cfg, library);
   const drift = await skillDrift(skills.dirs);
@@ -452,7 +463,7 @@ export async function scan() {
           zh: "删掉一个供应商后，别的供应商的 fallback 里还留着它。转发到这里时只会报错，不会换到下一个。",
           en: "Removing a provider leaves it named in other providers' fallback lists. A request routed there fails instead of moving on.",
         },
-        dangling.map((d) => ({ label: d.provider, extra: d.target })),
+        dangling.map((d) => ({ label: d.provider, extra: d.target, path: path.join(cfg, "providers.json") })),
         { kind: "drop-fallbacks", label: { zh: "删掉这些兜底", en: "Drop them" } },
       ),
     );
@@ -468,7 +479,7 @@ export async function scan() {
         "high",
         { zh: "同一个供应商出现了两次", en: "The same provider appears twice" },
         { zh: "两个条目用同一个 id，路由和用量卡片会各看一半。", en: "Two entries share one id, so routing and usage each see half of it." },
-        dups.map((id) => ({ label: id })),
+        dups.map((id) => ({ label: id, path: path.join(cfg, "providers.json") })),
         null,
       ),
     );
@@ -482,7 +493,7 @@ export async function scan() {
         "medium",
         { zh: "MCP 服务器的主人不在了", en: "MCP servers whose plugin left" },
         { zh: "这些 MCP 条目由插件提供，但插件已经不在列表里，agent 每次启动仍会去连一个不存在的地址。", en: "These MCP entries came from a plugin that is no longer installed, so every agent start still dials an address that isn't there." },
-        deadMcp.map((m) => ({ label: m.name, extra: m.plugin, path: m.url || m.command })),
+        deadMcp.map((m) => ({ label: m.name, extra: m.plugin, path: path.join(cfg, "library.json") })),
         { kind: "copy", label: { zh: "在 magpie 的 MCP 里删掉", en: "Remove in magpie's MCP list" } },
       ),
     );
@@ -528,7 +539,7 @@ export async function scan() {
         "info",
         { zh: "插件跟着 @latest 自己走", en: "Plugins follow @latest on their own" },
         { zh: "这些插件在更新时不问你；它们以你的权限运行。想改：magpie plugin autoupdate <name> off。", en: "These update without asking, and they run with your permissions. To change it: magpie plugin autoupdate <name> off." },
-        latest.slice(0, 40).map((r) => ({ label: r.name, extra: r.version || "" })),
+        latest.slice(0, 40).map((r) => ({ label: r.name, extra: r.version || "", path: r.path || "" })),
         null,
       ),
     );
@@ -544,7 +555,7 @@ export async function scan() {
         "info",
         { zh: "体积大、没有页面、也不带 MCP", en: "Large plugins with no page and no MCP" },
         { zh: "它们只在登录某个供应商时有用；如果你不用那个供应商，删掉能省不少空间。", en: "They matter only for signing in to one provider. If you don't use it, removing them frees real space." },
-        unused.sort((a, b) => b.size - a.size).slice(0, 15).map((r) => ({ label: r.name, extra: filesize(r.size) })),
+        unused.sort((a, b) => b.size - a.size).slice(0, 15).map((r) => ({ label: r.name, extra: filesize(r.size), path: r.path || "" })),
         null,
       ),
     );
@@ -602,7 +613,7 @@ export async function scan() {
           zh: "同名文件同时出现在两个 agent 的目录里。改了一个、另一个还是旧的，行为就会悄悄分开。",
           en: "The same name appears in two agents' folders. Edit one and the other stays old, so the two quietly drift apart.",
         },
-        dupAssets.map((d) => ({ label: `${d.kind} · ${d.name}`, extra: d.dirs.join("  ") })),
+        dupAssets.map((d) => ({ label: `${d.kind} · ${d.name}`, extra: d.dirs.join("  "), path: d.dirs[0] || "" })),
         null,
       ),
     );
@@ -618,7 +629,7 @@ export async function scan() {
           zh: "这些技能名在多个 agent 下都有，但 SKILL.md 已经不同。你在 pi 里看到的规则，Claude 那边可能还是上一版。",
           en: "These skills exist under several agents but their SKILL.md differs. What you read in pi may be an older text in Claude.",
         },
-        drift.slice(0, 30).map((d) => ({ label: d.name, extra: d.agents.join(", ") })),
+        drift.slice(0, 30).map((d) => ({ label: d.name, extra: d.agents.join(", "), path: d.dirs?.[0] || "" })),
         null,
       ),
     );
@@ -631,7 +642,7 @@ export async function scan() {
         "medium",
         { zh: "指令集登记了，文件却不在", en: "Instruction sets with no file" },
         { zh: "library.json 里有这些指令集，但 library/instruction-sets 下找不到对应文件——切换到这个指令集时，agent 拿到的是空规则。", en: "library.json lists these sets but library/instruction-sets has no file for them, so switching to one hands the agent nothing." },
-        instructions.missingFiles.map((id) => ({ label: id })),
+        instructions.missingFiles.map((id) => ({ label: id, path: path.join(cfg, "library", "instruction-sets") })),
         null,
       ),
     );
@@ -657,7 +668,7 @@ export async function scan() {
         "medium",
         { zh: "pi 插件写了却没装上", en: "pi plugins listed but not installed" },
         { zh: "~/.pi/agent/npm/package.json 里声明了这些包，node_modules 里却没有——pi 启动时这行配置等于没有。", en: "package.json under ~/.pi/agent/npm declares these, node_modules doesn't have them: on start pi behaves as if the line weren't there." },
-        pi.missing.map((name) => ({ label: name, extra: pi.declared[name] })),
+        pi.missing.map((name) => ({ label: name, extra: pi.declared[name], path: path.join(HOME, ".pi", "agent", "npm", "package.json") })),
         null,
       ),
     );
@@ -697,7 +708,7 @@ export async function scan() {
         "low",
         { zh: "装着的版本不是你钉的那个", en: "Installed version isn't the pinned one" },
         { zh: "插件写明了版本，但 node_modules 里是另一个——钉住的版本没生效，重装才会回到你想要的那个。", en: "The plugin names a version while node_modules holds another: the pin never took, and only a reinstall returns to it." },
-        pinned.map((r) => ({ label: r.name, extra: `${r.want} → ${r.version}` })),
+        pinned.map((r) => ({ label: r.name, extra: `${r.want} → ${r.version}`, path: r.path || "" })),
         null,
       ),
     );
@@ -806,6 +817,22 @@ export async function scan() {
   const order = { high: 0, medium: 1, low: 2, info: 3 };
   findings.sort((a, b) => order[a.severity] - order[b.severity]);
 
+  const instructionDir = path.join(cfg, "library", "instruction-sets");
+  const piRoot = pi ? pi.root : path.join(HOME, ".pi", "agent", "npm");
+  const piRows = pi
+    ? [...new Set([...Object.keys(pi.declared), ...pi.extra])]
+        .map((name) => ({
+          name,
+          want: pi.declared[name] || "",
+          version: pi.installed[name] || "",
+          declared: name in pi.declared,
+          installed: name in pi.installed,
+          extra: pi.extra.includes(name),
+          path: path.join(piRoot, "node_modules", name),
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name))
+    : [];
+
   return {
     at: new Date().toISOString(),
     config: cfg,
@@ -817,8 +844,33 @@ export async function scan() {
       mcp,
       skills: { library: skills.library, seen: skills.seen, dirs: skills.dirs.map(({ agent, dir, count }) => ({ agent, dir, count })) },
       assets: assetCounts,
-      instructions: { sets: instructions.sets.length, files: instructions.files.length },
-      pi: pi ? { declared: Object.keys(pi.declared).length, installed: Object.keys(pi.installed).length } : null,
+      assetDirs: assets,
+      instructions: {
+        sets: instructions.sets.length,
+        files: instructions.files.length,
+        missingFiles: instructions.missingFiles,
+        leftoverFiles: instructions.leftoverFiles,
+        dir: instructionDir,
+        libraryPath: path.join(cfg, "library.json"),
+        rows: [
+          ...instructions.sets.map((item) => {
+            const id = String(item.id || item.name);
+            const filePath = path.join(instructionDir, `${id}.md`);
+            return { id, path: filePath, source: "library", present: existsSync(filePath) };
+          }),
+          ...instructions.leftoverFiles.map((name) => ({ id: name, path: path.join(instructionDir, `${name}.md`), source: "file", present: true })),
+        ],
+      },
+      pi: {
+        declared: pi ? Object.keys(pi.declared).length : 0,
+        installed: pi ? Object.keys(pi.declared).filter((name) => name in pi.installed).length : 0,
+        root: piRoot,
+        exists: Boolean(pi),
+        missing: pi ? pi.missing : [],
+        extra: pi ? pi.extra : [],
+        rows: piRows,
+      },
+      claudePlugins,
       tools: tools.tools,
       cleanup: { items: tools.items, bytes: tools.items.reduce((n, i) => n + i.size, 0) },
       disk,

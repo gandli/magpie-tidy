@@ -52,6 +52,39 @@ const T = {
   invDescDisk: en
     ? "Records and backups magpie has left on this disk. Click a row to see where they live."
     : "magpie 留在本机磁盘上的运行记录和备份。点开一条可以看到它们放在哪里。",
+  claudePlugins: en ? "Claude Code plugins" : "Claude Code 插件",
+  piPlugins: en ? "pi plugins" : "pi 插件",
+  subagents: en ? "Subagents" : "子代理",
+  commands: en ? "Slash commands" : "斜杠命令",
+  rules: en ? "Rules" : "规则",
+  instructions: en ? "Instructions" : "指令",
+  invDescClaude: en
+    ? "Plugins and marketplace files under ~/.claude/plugins for Claude Code."
+    : "Claude Code 放在 ~/.claude/plugins 下的插件和插件市场文件。",
+  invDescPi: en
+    ? "Packages pi loads as plugins, declared in ~/.pi/agent/npm/package.json."
+    : "pi 作为插件加载的包，声明在 ~/.pi/agent/npm/package.json 里。",
+  invDescSubagents: en
+    ? "Subagent definitions kept in magpie's library or each agent's own agents folder."
+    : "保存在 magpie 技能库或各个 agent 自己目录里的子代理定义。",
+  invDescCommands: en
+    ? "Slash-command files that each agent loads as custom commands."
+    : "各个 agent 当作自定义命令加载的斜杠命令文件。",
+  invDescRules: en
+    ? "Rule files agents read to follow project conventions."
+    : "agent 读取来遵循项目约定的规则文件。",
+  invDescInstructions: en
+    ? "Instruction sets magpie keeps in library/instruction-sets and links to agents."
+    : "magpie 存在 library/instruction-sets 并链接给 agent 的指令集。",
+  noneFound: en ? "Nothing here yet." : "这里还没有发现。",
+  noneFoundDesc: en ? "No files or packages in this category on this machine." : "这台机器上这个分类里暂时没有文件或包。",
+  dStatus: en ? "Status" : "状态",
+  dSource: en ? "Source" : "来源",
+  dWant: en ? "Declared" : "声明要求",
+  dExtra: en ? "Extra" : "多余",
+  missing: en ? "missing" : "缺文件",
+  libraryRow: en ? "library" : "技能库",
+  fileRow: en ? "file" : "文件",
   notInstalled: en ? "not installed" : "没装上",
   off: en ? "off" : "已停用",
   wanted: en ? "wanted" : "想要",
@@ -110,6 +143,12 @@ const T = {
   ignore: en ? "Ignore" : "忽略",
   unignore: en ? "Undo ignore" : "不再忽略",
   backupHint: en ? "The file is backed up before the change; it can be undone." : "改之前会备份原文件，随时可以撤销。",
+  openWhere: en ? "Show in Finder" : "在访达中显示",
+  opened: en ? "Shown in Finder." : "已在访达中显示。",
+  uninstall: en ? "Uninstall plugin" : "卸载插件",
+  removeEntry: en ? "Remove from list" : "从列表移除",
+  askUninstall: (name) => (en ? `Uninstall ${name}? Its files go to Tidy's trash and magpie stops loading it after a restart.` : `卸载 ${name}？插件文件会移到 Tidy 的回收站，重启 magpie 后不再加载。`),
+  askRemoveEntry: (name) => (en ? `Remove ${name} from the plugin list?` : `把 ${name} 从插件列表里移除？`),
   items: (n) => (en ? `${n} item(s)` : `${n} 项`),
   noFindings: en ? "Checked and found nothing wrong." : "没有发现问题，这台机器挺干净。",
   gatewayLogs: en ? "Gateway conversations" : "网关对话记录",
@@ -181,6 +220,18 @@ function labels() {
   $("desc-mcp").textContent = T.invDescMcp;
   $("desc-skills").textContent = T.invDescSkills;
   $("desc-disk").textContent = T.invDescDisk;
+  $("inv-claude").textContent = T.claudePlugins;
+  $("inv-pi").textContent = T.piPlugins;
+  $("inv-subagents").textContent = T.subagents;
+  $("inv-commands").textContent = T.commands;
+  $("inv-rules").textContent = T.rules;
+  $("inv-instructions").textContent = T.instructions;
+  $("desc-claude").textContent = T.invDescClaude;
+  $("desc-pi").textContent = T.invDescPi;
+  $("desc-subagents").textContent = T.invDescSubagents;
+  $("desc-commands").textContent = T.invDescCommands;
+  $("desc-rules").textContent = T.invDescRules;
+  $("desc-instructions").textContent = T.invDescInstructions;
   $("pick-go").textContent = T.move;
   document.title = T.tidy;
 }
@@ -317,6 +368,12 @@ function findingRow(f) {
     apply.addEventListener("click", () => runFix(f, apply));
     actions.append(apply);
   }
+  if ((f.items || []).some((item) => item.path)) {
+    const open = el("button", "btn", T.openWhere);
+    open.type = "button";
+    open.addEventListener("click", () => act({ action: "open", scope: "finding", key: f.id }, open));
+    actions.append(open);
+  }
   const ignore = el("button", "btn", dismissed.has(f.id) ? T.unignore : T.ignore);
   ignore.type = "button";
   ignore.addEventListener("click", () => {
@@ -378,6 +435,29 @@ async function runFix(f, button) {
     busy = false;
     button.disabled = false;
     button.textContent = before;
+  }
+}
+
+async function act(payload, button) {
+  button.disabled = true;
+  try {
+    const res = await fetch(api("action"), {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-tidy-token": token },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(pick(data.message) || res.statusText);
+    if (payload.action === "open") toast(T.opened);
+    if (data.report) {
+      report = data.report;
+      render();
+    }
+    if (data.changed) toast(T.fixed(data.changed.length));
+  } catch (error) {
+    toast(T.failed(error.message));
+  } finally {
+    button.disabled = false;
   }
 }
 
@@ -483,13 +563,27 @@ function rows(target, entries) {
       head.append(main, side);
       li.append(head);
       const details = (entry.details || []).filter(([, value]) => value != null && value !== "");
-      if (details.length) {
+      const rowActions = entry.actions || [];
+      if (details.length || rowActions.length) {
         const body = el("div", "row-body");
         body.hidden = true;
         for (const [key, value] of details) {
           const line = el("div", "kv");
           line.append(el("span", "k", key), el("span", "v", value));
           body.append(line);
+        }
+        if (rowActions.length) {
+          const bar = el("div", "actions row-actions");
+          for (const action of rowActions) {
+            const btn = el("button", `btn${action.tone ? ` ${action.tone}` : ""}`, action.label);
+            btn.type = "button";
+            btn.addEventListener("click", (event) => {
+              event.stopPropagation();
+              action.onClick(btn);
+            });
+            bar.append(btn);
+          }
+          body.append(bar);
         }
         head.addEventListener("click", () => {
           const on = li.classList.toggle("open");
@@ -517,8 +611,13 @@ function rows(target, entries) {
 
 function renderInventory() {
   const inv = report.inventory;
+  const cfg = report.config || "";
   renderHero();
-  $("inv-meta").textContent = T.inventoryMeta(inv.plugins.total + inv.providers.length + inv.mcp.length + inv.skills.library);
+  const assetCount = Object.values(inv.assetDirs || {}).flat().reduce((n, d) => n + (d.files?.length || 0), 0);
+  const inventoryCount =
+    inv.plugins.total + inv.providers.length + inv.mcp.length + inv.skills.library +
+    assetCount + (inv.instructions?.sets || 0) + (inv.claudePlugins?.entries?.length || 0) + (inv.pi?.rows?.length || 0);
+  $("inv-meta").textContent = T.inventoryMeta(inventoryCount);
 
   const pluginRows = inv.plugins.rows
     .slice()
@@ -542,6 +641,17 @@ function renderInventory() {
           [T.dSpec, r.spec],
           [T.dWhere, r.path || ""],
           [T.dWhat, summary || (en ? "No description in its package.json." : "它的 package.json 里没写介绍。")],
+        ],
+        actions: [
+          ...(r.installed && r.path ? [{ label: T.openWhere, onClick: (btn) => act({ action: "open", scope: "plugin", key: r.spec }, btn) }] : []),
+          {
+            label: r.installed ? T.uninstall : T.removeEntry,
+            tone: "danger",
+            onClick: (btn) => {
+              if (!confirm(r.installed ? T.askUninstall(title) : T.askRemoveEntry(title))) return;
+              act({ action: "uninstall", spec: r.spec }, btn);
+            },
+          },
         ],
       };
     });
@@ -573,7 +683,9 @@ function renderInventory() {
           [T.dModels, p.models ? `${p.models}` : ""],
           [T.dFallback, (p.fallback || []).join(", ")],
           [T.dFrom, p.plugin ? T.fromPlugin : ""],
+          [T.dWhere, cfg ? `${cfg}/providers.json` : ""],
         ],
+        actions: [{ label: T.openWhere, onClick: (btn) => act({ action: "open", scope: "provider", key: p.id }, btn) }],
       };
     });
   $("count-providers").textContent = `${inv.providers.length}`;
@@ -604,7 +716,9 @@ function renderInventory() {
         [T.dAgents, m.agents.join(", ")],
         [T.dFrom, m.plugin || ""],
         [T.dLocal, m.local ? T.yes : ""],
+        [T.dWhere, cfg ? `${cfg}/library.json` : ""],
       ],
+      actions: [{ label: T.openWhere, onClick: (btn) => act({ action: "open", scope: "mcp", key: m.name }, btn) }],
     };
   });
   $("count-mcp").textContent = `${inv.mcp.length}`;
@@ -625,7 +739,9 @@ function renderInventory() {
             : "技能是一份带 SKILL.md 的操作说明，agent 需要时可以加载。magpie 在这里保存原件。",
         ],
         [T.dSeen, `${inv.skills.seen}`],
+        [T.dWhere, cfg ? `${cfg}/library.json` : ""],
       ],
+      actions: [{ label: T.openWhere, onClick: (btn) => act({ action: "open", scope: "skill", key: "library" }, btn) }],
     },
     ...inv.skills.dirs.map((d) => ({
       title: d.agent,
@@ -636,12 +752,12 @@ function renderInventory() {
         [T.dWhere, d.dir],
         [T.dHowMany, `${d.count}`],
       ],
+      actions: [{ label: T.openWhere, onClick: (btn) => act({ action: "open", scope: "skill", key: d.agent }, btn) }],
     })),
   ];
   rows($("rows-skills"), skillRows);
   $("count-skills").textContent = `${inv.skills.library}`;
 
-  const cfg = report.config || "";
   const backups = inv.disk.backups || [];
   rows($("rows-disk"), [
     {
@@ -662,6 +778,7 @@ function renderInventory() {
         [T.dSize, `${inv.disk.conversationsMB} MB`],
         [T.dHowMany, `${inv.disk.conversationFiles}`],
       ],
+      actions: [{ label: T.openWhere, onClick: (btn) => act({ action: "open", scope: "disk", key: "logs" }, btn) }],
     },
     {
       title: T.backups,
@@ -677,8 +794,121 @@ function renderInventory() {
         [T.dWhere, cfg],
         [T.dFiles, backups.join("\n")],
       ],
+      actions: [{ label: T.openWhere, onClick: (btn) => act({ action: "open", scope: "disk", key: "backups" }, btn) }],
     },
   ]);
+
+  const emptyRow = { title: T.noneFound, desc: T.noneFoundDesc };
+  const openRow = (scope, key) => [ { label: T.openWhere, onClick: (btn) => act({ action: "open", scope, key }, btn) } ];
+  const claudeInv = inv.claudePlugins || { root: "", exists: false, entries: [] };
+  const claudeRows = [
+    ...(claudeInv.exists && claudeInv.root ? [{
+      title: en ? "Claude Code plugin folder" : "Claude Code 插件目录",
+      desc: claudeInv.entries.length ? (en ? "Where Claude Code keeps its plugins." : "Claude Code 保存插件的地方。") : T.noneFoundDesc,
+      meta: `${claudeInv.entries.length} ${en ? "items" : "项"}`,
+      details: [[T.dWhere, claudeInv.root]],
+      actions: openRow("claude-plugin", "__root"),
+    }] : []),
+    ...claudeInv.entries.map((e) => ({
+      title: e.name,
+      desc: e.dir ? (en ? "Plugin directory" : "插件目录") : (en ? "Plugin file" : "插件文件"),
+      meta: e.dir ? (en ? "dir" : "目录") : (en ? "file" : "文件"),
+      details: [
+        [T.dWhere, e.path],
+        [T.dStatus, e.link ? (en ? "symlink" : "符号链接") : e.dir ? (en ? "directory" : "目录") : (en ? "file" : "文件")],
+      ],
+      actions: openRow("claude-plugin", e.path),
+    })),
+  ];
+  rows($("rows-claude"), claudeRows.length ? claudeRows : [emptyRow]);
+  $("count-claude").textContent = `${claudeInv.entries.length}`;
+
+  const piInv = inv.pi || { declared: 0, installed: 0, root: "", exists: false, rows: [] };
+  const piInventoryRows = [
+    ...(piInv.exists && piInv.root ? [{
+      title: en ? "pi plugin folder" : "pi 插件目录",
+      desc: T.invDescPi,
+      meta: `${piInv.declared} ${en ? "declared" : "个声明"} · ${piInv.installed} ${en ? "installed" : "个已装"}`,
+      details: [
+        [T.dWhere, piInv.root],
+        [T.dWhat, T.invDescPi],
+      ],
+      actions: openRow("pi", "__root"),
+    }] : []),
+    ...(piInv.rows || []).map((r) => ({
+      title: r.name,
+      desc: r.extra
+        ? (en ? "Installed but not declared in package.json" : "已经装在 node_modules 里，但 package.json 没声明")
+        : r.installed
+          ? (en ? "Declared and installed" : "已声明，也已经装上")
+          : (en ? "Declared but missing from node_modules" : "package.json 里声明了，但 node_modules 里没有"),
+      meta: r.version || r.want || "",
+      tags: [r.installed ? "" : T.notInstalled, r.extra ? T.dExtra : ""],
+      details: [
+        [T.dName, r.name],
+        [T.dWant, r.want || ""],
+        [T.dVersion, r.version || ""],
+        [T.dWhere, r.path],
+      ],
+      actions: openRow("pi", r.path),
+    })),
+  ];
+  rows($("rows-pi"), piInventoryRows.length ? piInventoryRows : [emptyRow]);
+  $("count-pi").textContent = `${(piInv.rows || []).length}`;
+
+  const assetDirs = inv.assetDirs || {};
+  const assetBlock = (kind, target, countTarget) => {
+    const dirs = assetDirs[kind] || [];
+    const list = dirs.map((d) => ({
+      title: d.dir,
+      desc: d.files.length ? d.files.slice(0, 8).join(", ") + (d.files.length > 8 ? " …" : "") : T.noneFoundDesc,
+      meta: `${d.files.length} ${en ? "items" : "项"}`,
+      details: [
+        [T.dWhere, d.dir],
+        [T.dFiles, d.files.join("\n")],
+      ],
+      actions: openRow("asset", d.dir),
+    }));
+    rows(target, list.length ? list : [emptyRow]);
+    $(countTarget).textContent = `${dirs.reduce((n, d) => n + d.files.length, 0)}`;
+  };
+  assetBlock("subagents", $("rows-subagents"), "count-subagents");
+  assetBlock("commands", $("rows-commands"), "count-commands");
+  assetBlock("rules", $("rows-rules"), "count-rules");
+
+  const instr = inv.instructions || { sets: 0, files: 0, dir: "", rows: [] };
+  const instructionRows = [
+    ...(instr.dir ? [{
+      title: en ? "Instruction set folder" : "指令集目录",
+      desc: T.invDescInstructions,
+      meta: `${instr.sets} ${en ? "sets" : "个指令集"} · ${instr.files} ${en ? "files" : "个文件"}`,
+      tags: instr.missingFiles?.length ? [`${instr.missingFiles.length} ${T.missing}`] : [],
+      details: [
+        [T.dWhere, instr.dir],
+        [T.dHowMany, `${instr.files}`],
+        [T.dWhat, T.invDescInstructions],
+      ],
+      actions: openRow("instruction", "dir"),
+    }] : []),
+    ...(instr.rows || []).map((r) => ({
+      title: r.id,
+      desc: r.source === "file"
+        ? (en ? "File without a matching library entry" : "文件有，但 library.json 里没有对应记录")
+        : r.present === false
+          ? (en ? "Library entry whose file is missing" : "library.json 里有记录，但文件不见了")
+          : (en ? "Library instruction set" : "技能库里的指令集"),
+      meta: r.source === "file" ? T.fileRow : T.libraryRow,
+      details: [
+        [T.dId, r.id],
+        [T.dWhere, r.path],
+        [T.dSource, r.source === "file" ? T.fileRow : T.libraryRow],
+        [T.dStatus, r.present === false ? T.missing : T.yes],
+      ],
+      actions: r.present === false ? [] : openRow("instruction", r.path),
+    })),
+  ];
+  rows($("rows-instructions"), instructionRows.length ? instructionRows : [emptyRow]);
+  $("count-instructions").textContent = `${instr.sets}`;
 }
 
 function render() {

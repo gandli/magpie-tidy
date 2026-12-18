@@ -1,6 +1,6 @@
 {
   "name": "magpie-tidy",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "type": "module",
   "main": "./index.mjs",
   "description": "What piled up in your agents and in magpie: plugins, MCP servers, skills, providers and logs, who left them, and what is safe to put back",
@@ -36,10 +36,10 @@
   "magpie": {
     "name": "Tidy",
     "summary": {
-      "en": "What piled up in your agents: plugins, MCP servers, skills, providers and logs, with the reason each one smells and a one-click way back. The cleanup tab lists caches, old versions, stale sessions, worktrees and idle tools the agents left, each confirmed before anything moves.",
-      "zh": "看看 agent 和 magpie 里堆了什么：插件、MCP、技能、供应商和日志，每条说明为什么脏，能一键收拾。 清理页还能看 agent 留下的缓存、旧版本、旧会话、worktree 和闲置工具，逐条确认再清。"
+      "en": "What piled up in your agents: magpie plugins, Claude Code plugins, pi plugins, skills, subagents, slash commands, rules, instructions, MCP servers, providers and logs, with the reason each one smells and a one-click way back. Inventory rows open their files and can uninstall a plugin; cleanup lists caches, old versions, stale sessions, worktrees and idle tools the agents left, each confirmed before anything moves.",
+      "zh": "看看 agent 和 magpie 里堆了什么：magpie 插件、Claude Code 插件、pi 插件、技能、子代理、斜杠命令、规则、指令、MCP、供应商和日志，每条说明为什么脏，能一键收拾。清单里的项目可以打开所在位置，插件支持卸载；清理页还能看 agent 留下的缓存、旧版本、旧会话、worktree 和闲置工具，逐条确认再清。"
     },
-    "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+CiAgPHRleHQgeD0iMzIiIHk9IjM0IiBmb250LXNpemU9IjQ2IiB0ZXh0LWFuY2hvcj0ibWlkZGxlIiBkb21pbmFudC1iYXNlbGluZT0iY2VudHJhbCIgZm9udC1mYW1pbHk9IkFwcGxlIENvbG9yIEVtb2ppLCBTZWdvZSBVSSBFbW9qaSwgTm90byBDb2xvciBFbW9qaSwgc2Fucy1zZXJpZiI+8J+XgzwvdGV4dD4KPC9zdmc+",
+    "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PHRleHQgeD0iMzIiIHk9IjM0IiBmb250LXNpemU9IjQ2IiB0ZXh0LWFuY2hvcj0ibWlkZGxlIiBkb21pbmFudC1iYXNlbGluZT0iY2VudHJhbCIgZm9udC1mYW1pbHk9IkFwcGxlIENvbG9yIEVtb2ppLCBTZWdvZSBVSSBFbW9qaSwgTm90byBDb2xvciBFbW9qaSwgc2Fucy1zZXJpZiI+8J+Xg++4jzwvdGV4dD48L3N2Zz4K",
     "page": {
       "title": "Tidy",
       "titles": {

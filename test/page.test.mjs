@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, get } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { startServer } from '../src/server.mjs';
+import { resolveOpen, startServer } from '../src/server.mjs';
 
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 
@@ -117,5 +117,86 @@ test('a busy port held by Tidy is reused, and another program fails clearly', as
     }
   } finally {
     if (reuser) await new Promise((resolve) => reuser.close(resolve));
+  }
+});
+
+test('the page can open a listed location and uninstall a plugin, but names no paths itself', async () => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'tidy-action-'));
+  const oldCfg = process.env.XDG_CONFIG_HOME;
+  const oldHome = process.env.HOME;
+  process.env.XDG_CONFIG_HOME = tmp;
+  process.env.HOME = tmp;
+  const cfg = path.join(tmp, 'magpie');
+  const pluginDir = path.join(cfg, 'plugins', 'node_modules', '@scope', 'demo');
+  mkdirSync(pluginDir, { recursive: true });
+  writeFileSync(path.join(pluginDir, 'package.json'), JSON.stringify({ name: '@scope/demo', version: '1.0.0' }));
+  writeFileSync(path.join(cfg, 'plugins.json'), JSON.stringify({ plugins: [{ spec: '@scope/demo@latest' }] }));
+  const instructionDir = path.join(cfg, 'library', 'instruction-sets');
+  mkdirSync(instructionDir, { recursive: true });
+  const commandDir = path.join(tmp, '.claude', 'commands');
+  mkdirSync(commandDir, { recursive: true });
+  const piPluginDir = path.join(tmp, '.pi', 'agent', 'npm', 'node_modules', 'demo');
+  mkdirSync(piPluginDir, { recursive: true });
+  writeFileSync(path.join(piPluginDir, 'package.json'), JSON.stringify({ name: 'demo', version: '1.0.0' }));
+  writeFileSync(path.join(tmp, '.pi', 'agent', 'npm', 'package.json'), JSON.stringify({ dependencies: { demo: '1.0.0' } }));
+  const claudeDir = path.join(tmp, '.claude', 'plugins', 'market');
+  mkdirSync(claudeDir, { recursive: true });
+  const opened = [];
+  const server = await startServer({ port: 0, openPath: async (target) => { opened.push(target); } });
+  try {
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const html = await fetch(`${base}/`).then((r) => r.text());
+    const token = html.match(/"token":"([^"]+)"/)?.[1];
+    assert.ok(token);
+    const call = (body, withToken = true) => fetch(`${base}/api/action`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...(withToken ? { 'x-tidy-token': token } : {}) },
+      body: JSON.stringify(body),
+    });
+
+    assert.equal((await call({ action: 'open', scope: 'plugin', key: '@scope/demo@latest' }, false)).status, 403);
+    const open = await call({ action: 'open', scope: 'plugin', key: '@scope/demo@latest' });
+    assert.equal(open.status, 200);
+    assert.deepEqual(opened, [pluginDir]);
+    assert.equal((await call({ action: 'open', scope: 'plugin', key: '@scope/missing@1' })).status, 400);
+    const raw = await call({ action: 'open', scope: 'plugin', key: '@scope/demo@latest', path: '/etc/hosts' });
+    assert.equal(raw.status, 200);
+    assert.deepEqual(opened, [pluginDir, pluginDir]);
+
+    const instructionOpen = await call({ action: 'open', scope: 'instruction', key: 'dir' });
+    assert.equal(instructionOpen.status, 200);
+    assert.equal(opened.at(-1), instructionDir);
+
+    const synthetic = {
+      config: cfg,
+      inventory: {
+        assetDirs: { commands: [{ dir: commandDir, files: ['release'] }] },
+        instructions: { dir: instructionDir, libraryPath: path.join(cfg, 'library.json'), rows: [{ id: 'x', path: path.join(instructionDir, 'x.md') }] },
+        pi: { root: path.join(tmp, '.pi', 'agent', 'npm'), rows: [{ name: 'demo', path: piPluginDir }] },
+        claudePlugins: { root: path.join(tmp, '.claude', 'plugins'), entries: [{ name: 'market', path: claudeDir }] },
+      },
+    };
+    assert.equal(resolveOpen({ scope: 'asset', key: commandDir }, synthetic), commandDir);
+    assert.equal(resolveOpen({ scope: 'asset', key: '/etc' }, synthetic), null);
+    assert.equal(resolveOpen({ scope: 'instruction', key: path.join(instructionDir, 'x.md') }, synthetic), path.join(instructionDir, 'x.md'));
+    assert.equal(resolveOpen({ scope: 'pi', key: piPluginDir }, synthetic), piPluginDir);
+    assert.equal(resolveOpen({ scope: 'pi', key: 'not-reported' }, synthetic), null);
+    assert.equal(resolveOpen({ scope: 'claude-plugin', key: claudeDir }, synthetic), claudeDir);
+    assert.equal(resolveOpen({ scope: 'claude-plugin', key: 'not-reported' }, synthetic), null);
+
+    const removed = await call({ action: 'uninstall', spec: '@scope/demo@latest' });
+    assert.equal(removed.status, 200);
+    const data = await removed.json();
+    assert.equal(data.ok, true);
+    assert.deepEqual(data.changed, ['@scope/demo@latest']);
+    assert.equal(existsSync(pluginDir), false);
+    assert.equal(JSON.parse(readFileSync(path.join(cfg, 'plugins.json'), 'utf8')).plugins.length, 0);
+    assert.ok(data.report && !data.report.inventory.plugins.rows.some((r) => r.spec === '@scope/demo@latest'));
+    assert.equal((await call({ action: 'uninstall', spec: '@scope/demo@latest' })).status, 400);
+  } finally {
+    await new Promise((r) => server.close(r));
+    if (oldCfg === undefined) delete process.env.XDG_CONFIG_HOME; else process.env.XDG_CONFIG_HOME = oldCfg;
+    if (oldHome === undefined) delete process.env.HOME; else process.env.HOME = oldHome;
+    rmSync(tmp, { recursive: true, force: true });
   }
 });

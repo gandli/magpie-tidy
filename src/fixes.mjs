@@ -189,6 +189,30 @@ async function trashFiles(items) {
   return moved;
 }
 
+// Uninstalling a plugin is two writes the page may not make on its own: drop
+// its spec from plugins.json (writeJson leaves a backup), then move the package
+// folder into Tidy's trash so it can be put back or cleaned up later.
+export async function uninstallPlugin(spec, dir = "") {
+  const file = await inside(path.join(configDir(), "plugins.json"));
+  const parsed = await readJson(file);
+  if (!Array.isArray(parsed?.plugins)) throw new Error("plugins.json has no plugin list.");
+  const index = parsed.plugins.findIndex((item) => (typeof item === "string" ? item : item?.spec) === spec);
+  if (index < 0) throw new Error("That plugin is no longer listed in plugins.json.");
+  const [entry] = parsed.plugins.splice(index, 1);
+  await writeJson(file, parsed);
+  let moved = [];
+  const still = parsed.plugins.some((item) => (typeof item === "string" ? item : item?.spec) === spec);
+  if (dir && !still) {
+    const root = path.resolve(configDir(), "plugins", "node_modules");
+    const realRoot = await realpath(root).catch(() => null);
+    const abs = path.resolve(String(dir));
+    const parent = await realpath(path.dirname(abs)).catch(() => null);
+    const from = parent ? path.join(parent, path.basename(abs)) : null;
+    if (realRoot && from && within(realRoot, from)) moved = await trashFiles([{ path: abs }]);
+  }
+  return { ok: true, changed: [typeof entry === "string" ? entry : entry?.spec || spec], moved };
+}
+
 export async function applyFix(kind, payload = {}) {
   switch (kind) {
     case "chmod":

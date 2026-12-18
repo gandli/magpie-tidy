@@ -52,6 +52,12 @@ await mkdir(path.join(box, ".claude", "agents"), { recursive: true });
 await mkdir(path.join(box, ".codex", "agents"), { recursive: true });
 await writeFile(path.join(box, ".claude", "agents", "reviewer.md"), "claude copy\n");
 await writeFile(path.join(box, ".codex", "agents", "reviewer.md"), "codex copy\n");
+await mkdir(path.join(box, ".claude", "commands"), { recursive: true });
+await writeFile(path.join(box, ".claude", "commands", "release.md"), "# release\n");
+await mkdir(path.join(box, ".claude", "rules"), { recursive: true });
+await writeFile(path.join(box, ".claude", "rules", "style.md"), "# style\n");
+await mkdir(path.join(box, ".claude", "plugins", "cache", "demo"), { recursive: true });
+await writeFile(path.join(box, ".claude", "plugins", "cache", "demo", "marker.txt"), "x\n");
 await mkdir(path.join(box, ".agents", "skills", "shared"), { recursive: true });
 await mkdir(path.join(box, ".codex", "skills", "shared"), { recursive: true });
 await writeFile(path.join(box, ".agents", "skills", "shared", "SKILL.md"), "one text\n");
@@ -109,6 +115,23 @@ test("one subagent in two agents, one skill that drifted", async () => {
   const drift = report.findings.find((f) => f.id === "skill-drift");
   assert.deepEqual(dup.items.map((i) => i.label), ["subagents · reviewer"]);
   assert.deepEqual(drift.items.map((i) => i.label), ["shared"]);
+});
+
+test("inventory lists subagents, commands, rules, instructions, Claude Code plugins and pi plugins with paths", async () => {
+  const report = await scan();
+  const inv = report.inventory;
+  const claudeAgents = inv.assetDirs.subagents.find((d) => d.dir === path.join(box, ".claude", "agents"));
+  assert.ok(claudeAgents?.files.includes("reviewer"));
+  assert.ok(inv.assetDirs.commands.some((d) => d.files.includes("release")));
+  assert.ok(inv.assetDirs.rules.some((d) => d.files.includes("style")));
+  assert.ok(inv.instructions.rows.some((r) => r.id === "default" && r.present === false && r.path.endsWith("default.md")));
+  assert.ok(inv.instructions.rows.some((r) => r.id === "kept" && r.present === true));
+  assert.ok(inv.claudePlugins.entries.some((e) => e.name === "cache" && e.dir && e.path === path.join(box, ".claude", "plugins", "cache")));
+  const piNames = inv.pi.rows.map((r) => r.name).sort();
+  assert.deepEqual(piNames, ["absent", "declared", "stray"]);
+  assert.deepEqual(inv.pi.missing, ["absent"]);
+  assert.deepEqual(inv.pi.extra, ["stray"]);
+  assert.equal(inv.pi.rows.find((r) => r.name === "stray").extra, true);
 });
 
 test("a symlink whose target is gone is a broken link", async () => {

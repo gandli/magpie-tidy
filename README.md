@@ -41,7 +41,7 @@ Open **Tidy** (整理) under Plugins in magpie's sidebar. The local service list
 | Cleanup: stale worktrees | medium | Worktrees untouched for 21+ days and clean per `git status` |
 | Cleanup: idle AI tools | info | Tools unopened for 90 days; config, sessions and caches moved, binaries removed by their package manager |
 
-The **Inventory** tab is a read-only list: size of each plugin, keys per provider, which plugin provides each MCP server, which agents have skills, and how much space logs take.
+The **Inventory** tab is a read-only list: magpie plugins, skills, subagents, slash commands, rules, instruction sets, Claude Code plugins and pi plugins, plus providers, MCP servers and disk logs. Each row opens its folder or file in Finder, and plugin rows can be uninstalled after confirmation.
 
 ## Cleanup
 
@@ -71,7 +71,7 @@ Every item shows its size, age and why it is safe to remove (or what is lost). I
 
 ```sh
 node index.mjs 3489    # standalone page service at http://127.0.0.1:3489/
-node --test            # 27 tests: scan, fixes, cleanup items, page service
+node --test            # 29 tests: scan, fixes, cleanup items, page service
 ```
 
 Publishing is automated: a GitHub Release runs `publish.yml`, which tests and publishes to npm through npm trusted publishing (GitHub OIDC). `workflow_dispatch` runs the same job by hand.
