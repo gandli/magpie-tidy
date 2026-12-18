@@ -71,7 +71,7 @@ Every item shows its size, age and why it is safe to remove (or what is lost). I
 
 ```sh
 node index.mjs 3489    # standalone page service at http://127.0.0.1:3489/
-node --test            # 26 tests: scan, fixes, cleanup items, page service
+node --test            # 27 tests: scan, fixes, cleanup items, page service
 ```
 
 Publishing is automated: a GitHub Release runs `publish.yml`, which tests and publishes to npm through npm trusted publishing (GitHub OIDC). `workflow_dispatch` runs the same job by hand.

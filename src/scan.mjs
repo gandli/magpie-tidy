@@ -210,7 +210,7 @@ async function skillsSection(cfg) {
         if (e.isDirectory() || e.isSymbolicLink()) skills.push(e.name);
       }
       const orphans = skills.filter((n) => !names.has(n) && !names.has(n.split("/").pop()));
-      dirs.push({ agent, dir: abs, count: skills.length, skills, orphans: orphans.slice(0, 20) });
+      dirs.push({ agent, dir: abs, count: skills.length, skills, orphans });
       break;
     }
   }
@@ -488,16 +488,21 @@ export async function scan() {
     );
   }
 
-  const orphanDirs = skills.dirs.filter((d) => d.orphans.length);
-  if (orphanDirs.length) {
+  const orphanItems = [];
+  for (const d of skills.dirs) {
+    for (const name of d.orphans) {
+      orphanItems.push({ label: `${d.agent} · ${name}`, path: path.join(d.dir, name) });
+    }
+  }
+  if (orphanItems.length) {
     findings.push(
       finding(
         "orphan-skill",
         "medium",
         { zh: "技能目录里有东西，magpie 不认", en: "Skill folders magpie doesn't know" },
-        { zh: "这些子目录存在于 agent 的技能目录，却不在 magpie 的技能库里——可能是手放的，也可能是没装完的。", en: "These folders sit in an agent's skill directory but not in magpie's library — hand-placed, or an install that never finished." },
-        orphanDirs.map((d) => ({ label: d.agent, extra: `${d.orphans.length} 个 · ${d.orphans.slice(0, 3).join(", ")}${d.orphans.length > 3 ? "…" : ""}`, path: d.dir })),
-        null,
+        { zh: "这些子目录存在于 agent 的技能目录，却不在 magpie 的技能库里——可能是手放的，也可能是没装完的。确认不要的话可以移到回收站，随时能搬回来。", en: "These folders sit in an agent's skill directory but not in magpie's library — hand-placed, or an install that never finished. If you're sure they're not yours, move them to the trash; they can be moved back." },
+        orphanItems,
+        { kind: "trash-files", label: { zh: "移到回收站", en: "Move to the trash" } },
       ),
     );
   }

@@ -8,7 +8,8 @@ const box = await mkdtemp(path.join(tmpdir(), "tidy-test-"));
 const cfg = path.join(box, "magpie");
 await mkdir(path.join(cfg, "plugins", "node_modules", "@scope", "dep"), { recursive: true });
 await mkdir(path.join(cfg, "gateway-conversations"), { recursive: true });
-await mkdir(path.join(box, "skills", "orphan-skill"), { recursive: true });
+await mkdir(path.join(box, ".agents", "skills", "orphan-skill"), { recursive: true });
+await writeFile(path.join(box, ".agents", "skills", "orphan-skill", "SKILL.md"), "# orphan\n");
 process.env.XDG_CONFIG_HOME = box;
 process.env.HOME = box;
 
@@ -203,4 +204,21 @@ test("trash-files refuses a path reached through a symlinked parent", async () =
   } finally {
     await rm(outside, { recursive: true, force: true });
   }
+});
+
+test("orphan-skill names each folder and offers a recoverable trash action", async () => {
+  const report = await scan();
+  const orphan = report.findings.find((f) => f.id === "orphan-skill");
+  assert.ok(orphan, "the orphan skill is found");
+  assert.equal(orphan.fix?.kind, "trash-files");
+  const mine = orphan.items.find((i) => i.path === path.join(box, ".agents", "skills", "orphan-skill"));
+  assert.ok(mine, "every orphan has its own full path");
+  const moved = (await applyFix("trash-files", { items: [mine] })).changed;
+  assert.deepEqual(moved, ["orphan-skill"]);
+  await assert.rejects(stat(mine.path));
+  const boxes = await readdir(path.join(cfg, ".tidy", "trash"));
+  const found = await Promise.all(
+    boxes.map((b) => stat(path.join(cfg, ".tidy", "trash", b, "files", "orphan-skill")).catch(() => null)),
+  );
+  assert.ok(found.some(Boolean), "the orphan skill sits in the trash and can be moved back");
 });
