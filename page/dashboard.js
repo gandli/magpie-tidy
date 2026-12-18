@@ -439,6 +439,8 @@ async function runFix(f, button) {
 }
 
 async function act(payload, button) {
+  if (busy) return;
+  busy = true;
   button.disabled = true;
   try {
     const res = await fetch(api("action"), {
@@ -457,6 +459,7 @@ async function act(payload, button) {
   } catch (error) {
     toast(T.failed(error.message));
   } finally {
+    busy = false;
     button.disabled = false;
   }
 }
@@ -616,7 +619,8 @@ function renderInventory() {
   const assetCount = Object.values(inv.assetDirs || {}).flat().reduce((n, d) => n + (d.files?.length || 0), 0);
   const inventoryCount =
     inv.plugins.total + inv.providers.length + inv.mcp.length + inv.skills.library +
-    assetCount + (inv.instructions?.sets || 0) + (inv.claudePlugins?.entries?.length || 0) + (inv.pi?.rows?.length || 0);
+    assetCount + ((inv.instructions?.rows || []).length || inv.instructions?.sets || 0) +
+    (inv.claudePlugins?.entries?.length || 0) + (inv.pi?.rows?.length || 0);
   $("inv-meta").textContent = T.inventoryMeta(inventoryCount);
 
   const pluginRows = inv.plugins.rows
@@ -644,14 +648,14 @@ function renderInventory() {
         ],
         actions: [
           ...(r.installed && r.path ? [{ label: T.openWhere, onClick: (btn) => act({ action: "open", scope: "plugin", key: r.spec }, btn) }] : []),
-          {
+          ...(r.self ? [] : [{
             label: r.installed ? T.uninstall : T.removeEntry,
             tone: "danger",
             onClick: (btn) => {
               if (!confirm(r.installed ? T.askUninstall(title) : T.askRemoveEntry(title))) return;
               act({ action: "uninstall", spec: r.spec }, btn);
             },
-          },
+          }]),
         ],
       };
     });
@@ -741,12 +745,12 @@ function renderInventory() {
         [T.dSeen, `${inv.skills.seen}`],
         [T.dWhere, cfg ? `${cfg}/library.json` : ""],
       ],
-      actions: [{ label: T.openWhere, onClick: (btn) => act({ action: "open", scope: "skill", key: "library" }, btn) }],
+      actions: inv.skills.libraryExists ? [{ label: T.openWhere, onClick: (btn) => act({ action: "open", scope: "skill", key: "library" }, btn) }] : [],
     },
     ...inv.skills.dirs.map((d) => ({
       title: d.agent,
       desc: en ? `Skill folder that ${d.agent} reads.` : `${d.agent} 读取的技能目录。`,
-      meta: `${d.count} ${en ? "dirs" : "个目录"}`,
+      meta: `${d.count} ${en ? "skills" : "个技能"}`,
       details: [
         [T.dId, d.agent],
         [T.dWhere, d.dir],
@@ -778,7 +782,7 @@ function renderInventory() {
         [T.dSize, `${inv.disk.conversationsMB} MB`],
         [T.dHowMany, `${inv.disk.conversationFiles}`],
       ],
-      actions: [{ label: T.openWhere, onClick: (btn) => act({ action: "open", scope: "disk", key: "logs" }, btn) }],
+      actions: inv.disk.logsExists ? [{ label: T.openWhere, onClick: (btn) => act({ action: "open", scope: "disk", key: "logs" }, btn) }] : [],
     },
     {
       title: T.backups,
@@ -850,7 +854,7 @@ function renderInventory() {
         [T.dVersion, r.version || ""],
         [T.dWhere, r.path],
       ],
-      actions: openRow("pi", r.path),
+      actions: r.installed ? openRow("pi", r.path) : [],
     })),
   ];
   rows($("rows-pi"), piInventoryRows.length ? piInventoryRows : [emptyRow]);
@@ -876,7 +880,7 @@ function renderInventory() {
   assetBlock("commands", $("rows-commands"), "count-commands");
   assetBlock("rules", $("rows-rules"), "count-rules");
 
-  const instr = inv.instructions || { sets: 0, files: 0, dir: "", rows: [] };
+  const instr = inv.instructions || { sets: 0, files: 0, dir: "", dirExists: false, rows: [] };
   const instructionRows = [
     ...(instr.dir ? [{
       title: en ? "Instruction set folder" : "指令集目录",
@@ -888,7 +892,7 @@ function renderInventory() {
         [T.dHowMany, `${instr.files}`],
         [T.dWhat, T.invDescInstructions],
       ],
-      actions: openRow("instruction", "dir"),
+      actions: instr.dirExists ? openRow("instruction", "dir") : [],
     }] : []),
     ...(instr.rows || []).map((r) => ({
       title: r.id,
@@ -908,7 +912,7 @@ function renderInventory() {
     })),
   ];
   rows($("rows-instructions"), instructionRows.length ? instructionRows : [emptyRow]);
-  $("count-instructions").textContent = `${instr.sets}`;
+  $("count-instructions").textContent = `${(instr.rows || []).length || instr.sets}`;
 }
 
 function render() {
@@ -954,7 +958,10 @@ function goCategory(kind) {
   setTimeout(() => fresh?.classList.remove("flash"), 1400);
 }
 
-async function load() {
+async function load(force = false) {
+  if (busy && !force) return;
+  const owned = !busy;
+  if (owned) busy = true;
   const button = $("rescan");
   button.classList.add("spin");
   try {
@@ -966,6 +973,7 @@ async function load() {
     toast(`${T.unreachable} ${error.message}`);
   } finally {
     button.classList.remove("spin");
+    if (owned) busy = false;
   }
 }
 
@@ -978,6 +986,8 @@ $("pick-go").addEventListener("click", async () => {
   if (!rowsToMove.length) return toast(T.nothingPicked);
   const size = mb(rowsToMove.reduce((n, i) => n + i.size, 0));
   if (!confirm(T.askMove(rowsToMove.length, size))) return;
+  if (busy) return;
+  busy = true;
   $("pick-go").disabled = true;
   try {
     const res = await fetch(api("fix"), {
@@ -992,15 +1002,16 @@ $("pick-go").addEventListener("click", async () => {
     if (data.report) {
       report = data.report;
       render();
-    } else await load();
+    } else await load(true);
   } catch (error) {
     toast(T.failed(error.message));
   } finally {
+    busy = false;
     $("pick-go").disabled = false;
   }
 });
 
-$("rescan").addEventListener("click", load);
+$("rescan").addEventListener("click", () => load());
 labels();
 if (report) render();
 else load();

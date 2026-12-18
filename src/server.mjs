@@ -10,11 +10,11 @@
 import { execFile } from "node:child_process";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
-import { access, readFile } from "node:fs/promises";
+import { lstat, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { scan } from "./scan.mjs";
+import { scan, isTidySpec } from "./scan.mjs";
 import { applyFix, uninstallPlugin } from "./fixes.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -37,16 +37,27 @@ function sameToken(header, token) {
   return typeof header === "string" && header.length === token.length && timingSafeEqual(Buffer.from(header), Buffer.from(token));
 }
 
+function httpError(status, message) {
+  return Object.assign(new Error(message), { status });
+}
+
 async function body(req, limit = 1 << 20) {
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > limit) throw new Error("body too large");
+    if (size > limit) {
+      req.resume();
+      throw httpError(413, "body too large");
+    }
     chunks.push(chunk);
   }
   if (!size) return {};
-  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    throw httpError(400, "invalid JSON");
+  }
 }
 
 // The magpie app frames plugin pages from its own window (wails) or its web UI.
@@ -241,7 +252,7 @@ export function startServer({ port = 3489, openPath = revealPath } = {}) {
           const target = resolveOpen(input, lastReport);
           if (!target) return sendJson(res, 400, { ok: false, message: stale }, requestOrigin);
           try {
-            await access(target);
+            await lstat(target);
           } catch {
             return sendJson(res, 404, { ok: false, message: { zh: "这个位置已经不存在了。", en: "That location is gone." } }, requestOrigin);
           }
@@ -251,7 +262,18 @@ export function startServer({ port = 3489, openPath = revealPath } = {}) {
         if (input?.action === "uninstall") {
           const row = (lastReport?.inventory?.plugins?.rows || []).find((r) => r.spec === input.spec);
           if (!row) return sendJson(res, 400, { ok: false, message: stale }, requestOrigin);
-          const result = await uninstallPlugin(row.spec, row.path);
+          if (row.self || isTidySpec(row.spec)) {
+            return sendJson(res, 400, { ok: false, message: { zh: "整理不能卸载自己。", en: "Tidy cannot uninstall itself." } }, requestOrigin);
+          }
+          let result;
+          try {
+            result = await uninstallPlugin(row.spec, row.path);
+          } catch (error) {
+            if (error.status === 400) {
+              return sendJson(res, 400, { ok: false, message: { zh: error.message, en: error.message } }, requestOrigin);
+            }
+            throw error;
+          }
           const report = await scan();
           lastReport = report;
           return sendJson(res, 200, { ...result, report }, requestOrigin);
@@ -261,6 +283,13 @@ export function startServer({ port = 3489, openPath = revealPath } = {}) {
 
       return sendJson(res, 404, { ok: false, message: { zh: "没有这个地址。", en: "No such route." } }, requestOrigin);
     } catch (error) {
+      if (error.status === 413) {
+        res.setHeader("connection", "close");
+        return sendJson(res, 413, { ok: false, message: { zh: "请求内容太大了。", en: "Request body too large." } }, requestOrigin);
+      }
+      if (error.status === 400) {
+        return sendJson(res, 400, { ok: false, message: { zh: "请求内容不是有效的 JSON。", en: "Request body is not valid JSON." } }, requestOrigin);
+      }
       return sendJson(res, 500, { ok: false, message: { zh: `出错了：${error.message}`, en: `Failed: ${error.message}` } }, requestOrigin);
     }
   });

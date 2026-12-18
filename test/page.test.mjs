@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, get } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -130,7 +130,16 @@ test('the page can open a listed location and uninstall a plugin, but names no p
   const pluginDir = path.join(cfg, 'plugins', 'node_modules', '@scope', 'demo');
   mkdirSync(pluginDir, { recursive: true });
   writeFileSync(path.join(pluginDir, 'package.json'), JSON.stringify({ name: '@scope/demo', version: '1.0.0' }));
-  writeFileSync(path.join(cfg, 'plugins.json'), JSON.stringify({ plugins: [{ spec: '@scope/demo@latest' }] }));
+  const selfDir = path.join(cfg, 'plugins', 'node_modules', 'magpie-tidy');
+  mkdirSync(selfDir, { recursive: true });
+  writeFileSync(path.join(selfDir, 'package.json'), JSON.stringify({ name: 'magpie-tidy', version: '0.3.4' }));
+  writeFileSync(path.join(cfg, 'plugins.json'), JSON.stringify({ plugins: [
+    { spec: '@scope/demo@latest' },
+    { spec: '@scope/demo@latest' },
+    { spec: 'magpie-tidy@0.3.4' },
+    { spec: 'github:gandli/magpie-tidy' },
+    { spec: './magpie-tidy' },
+  ] }));
   const instructionDir = path.join(cfg, 'library', 'instruction-sets');
   mkdirSync(instructionDir, { recursive: true });
   const commandDir = path.join(tmp, '.claude', 'commands');
@@ -141,6 +150,8 @@ test('the page can open a listed location and uninstall a plugin, but names no p
   writeFileSync(path.join(tmp, '.pi', 'agent', 'npm', 'package.json'), JSON.stringify({ dependencies: { demo: '1.0.0' } }));
   const claudeDir = path.join(tmp, '.claude', 'plugins', 'market');
   mkdirSync(claudeDir, { recursive: true });
+  const dangling = path.join(tmp, '.claude', 'plugins', 'broken-link');
+  symlinkSync(path.join(tmp, 'gone-target'), dangling);
   const opened = [];
   const server = await startServer({ port: 0, openPath: async (target) => { opened.push(target); } });
   try {
@@ -155,6 +166,15 @@ test('the page can open a listed location and uninstall a plugin, but names no p
     });
 
     assert.equal((await call({ action: 'open', scope: 'plugin', key: '@scope/demo@latest' }, false)).status, 403);
+    const invalid = await fetch(`${base}/api/action`, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-tidy-token': token }, body: '{',
+    });
+    assert.equal(invalid.status, 400);
+    const huge = await fetch(`${base}/api/action`, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-tidy-token': token },
+      body: JSON.stringify({ action: 'open', pad: 'x'.repeat(1 << 20) }),
+    });
+    assert.equal(huge.status, 413);
     const open = await call({ action: 'open', scope: 'plugin', key: '@scope/demo@latest' });
     assert.equal(open.status, 200);
     assert.deepEqual(opened, [pluginDir]);
@@ -166,6 +186,10 @@ test('the page can open a listed location and uninstall a plugin, but names no p
     const instructionOpen = await call({ action: 'open', scope: 'instruction', key: 'dir' });
     assert.equal(instructionOpen.status, 200);
     assert.equal(opened.at(-1), instructionDir);
+
+    const danglingOpen = await call({ action: 'open', scope: 'finding', key: 'broken-link' });
+    assert.equal(danglingOpen.status, 200);
+    assert.equal(opened.at(-1), dangling);
 
     const synthetic = {
       config: cfg,
@@ -184,13 +208,20 @@ test('the page can open a listed location and uninstall a plugin, but names no p
     assert.equal(resolveOpen({ scope: 'claude-plugin', key: claudeDir }, synthetic), claudeDir);
     assert.equal(resolveOpen({ scope: 'claude-plugin', key: 'not-reported' }, synthetic), null);
 
+    for (const spec of ['magpie-tidy@0.3.4', 'github:gandli/magpie-tidy', './magpie-tidy']) {
+      const self = await call({ action: 'uninstall', spec });
+      assert.equal(self.status, 400, `${spec} must not uninstall Tidy`);
+    }
+    assert.equal(existsSync(selfDir), true);
+
     const removed = await call({ action: 'uninstall', spec: '@scope/demo@latest' });
     assert.equal(removed.status, 200);
     const data = await removed.json();
     assert.equal(data.ok, true);
     assert.deepEqual(data.changed, ['@scope/demo@latest']);
     assert.equal(existsSync(pluginDir), false);
-    assert.equal(JSON.parse(readFileSync(path.join(cfg, 'plugins.json'), 'utf8')).plugins.length, 0);
+    const left = JSON.parse(readFileSync(path.join(cfg, 'plugins.json'), 'utf8')).plugins.map((p) => p.spec);
+    assert.deepEqual(left, ['magpie-tidy@0.3.4', 'github:gandli/magpie-tidy', './magpie-tidy'], 'every duplicate entry is removed and Tidy stays listed');
     assert.ok(data.report && !data.report.inventory.plugins.rows.some((r) => r.spec === '@scope/demo@latest'));
     assert.equal((await call({ action: 'uninstall', spec: '@scope/demo@latest' })).status, 400);
   } finally {

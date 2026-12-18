@@ -30,6 +30,7 @@ Open **Tidy** (整理) under Plugins in magpie's sidebar. The local service list
 | Skill directories magpie does not know | medium | Directories in agent skill folders missing from magpie's library |
 | Gateway conversation log is large | medium | Plaintext request/response logs over 50 MB |
 | Installed plugin missing from the list | low | Present in `node_modules`, absent from `plugins.json` |
+| Large plugin with no page or MCP | info | Still installed even though it has no page or MCP server; unused ones can be removed |
 | Unclaimed instruction set files | low | `.md` files left in `instruction-sets/` after deleting a set |
 | Undeclared pi plugins installed | low | Leftovers that are not dependencies of anything else |
 | Installed version differs from the pinned one | low | The plugin pins a version, `node_modules` has another |
@@ -41,7 +42,7 @@ Open **Tidy** (整理) under Plugins in magpie's sidebar. The local service list
 | Cleanup: stale worktrees | medium | Worktrees untouched for 21+ days and clean per `git status` |
 | Cleanup: idle AI tools | info | Tools unopened for 90 days; config, sessions and caches moved, binaries removed by their package manager |
 
-The **Inventory** tab is a read-only list: magpie plugins, skills, subagents, slash commands, rules, instruction sets, Claude Code plugins and pi plugins, plus providers, MCP servers and disk logs. Each row opens its folder or file in Finder, and plugin rows can be uninstalled after confirmation.
+The **Inventory** tab lists magpie plugins, skills, subagents, slash commands, rules, instruction sets, Claude Code plugins and pi plugins, plus providers, MCP servers and disk logs. Most rows open their folder or file in Finder (entries known to be missing stay closed), and plugin rows can be uninstalled after confirmation. Tidy never lists itself for uninstall.
 
 ## Cleanup
 
@@ -63,7 +64,7 @@ Every item shows its size, age and why it is safe to remove (or what is lost). I
 - Original files are copied to `~/.config/magpie/.tidy/backups/<time>/` before any rewrite.
 - Nothing is deleted: files, directories and leftover plugin packages are renamed into `~/.config/magpie/.tidy/trash/<time>/`, so you can move them back.
 - JSON is rewritten through a temp file plus rename and keeps the original permission bits (a 600 file never becomes 644).
-- The page's own service listens on `127.0.0.1` only. Every request must carry the service's own `Host` (foreign hosts are refused), and every data route (`/api/report`, `/api/fix`) needs the one-time token inlined into the rendered page; requests with no token get 403. A foreign `Origin` is refused, while the sandboxed frame's opaque `Origin: null` is allowed with the token. The page renders with a hashed CSP and works inside magpie's sandboxed frame as well as standalone.
+- The page's own service listens on `127.0.0.1` only. Every request must carry the service's own `Host` (foreign hosts are refused), and every data route (`/api/report`, `/api/fix`, `/api/action`) needs the one-time token inlined into the rendered page; requests with no token get 403. A foreign `Origin` is refused, while the sandboxed frame's opaque `Origin: null` is allowed with the token. The page renders with a hashed CSP and works inside magpie's sandboxed frame as well as standalone.
 - No network requests; all checks are local.
 - Independent plugin: source and issues live at [gandli/magpie-tidy](https://github.com/gandli/magpie-tidy).
 
@@ -71,7 +72,7 @@ Every item shows its size, age and why it is safe to remove (or what is lost). I
 
 ```sh
 node index.mjs 3489    # standalone page service at http://127.0.0.1:3489/
-node --test            # 29 tests: scan, fixes, cleanup items, page service
+node --test            # 38 tests: scan, fixes, cleanup items, page service
 ```
 
 Publishing is automated: a GitHub Release runs `publish.yml`, which tests and publishes to npm through npm trusted publishing (GitHub OIDC). `workflow_dispatch` runs the same job by hand.

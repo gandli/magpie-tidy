@@ -66,8 +66,8 @@ await writeFile(path.join(box, ".codex", "skills", "shared", "SKILL.md"), "anoth
 // A plugin whose folder was deleted but whose link stayed.
 await (await import("node:fs/promises")).symlink(path.join(cfg, "plugins", "node_modules", "gone-target"), path.join(cfg, "plugins", "node_modules", "gone-link"));
 
-const { scan, configDir } = await import("../src/scan.mjs");
-const { applyFix } = await import("../src/fixes.mjs");
+const { scan, configDir, isTidySpec } = await import("../src/scan.mjs");
+const { applyFix, uninstallPlugin } = await import("../src/fixes.mjs");
 
 test("configDir follows XDG_CONFIG_HOME", () => {
   assert.equal(configDir(), cfg);
@@ -244,4 +244,132 @@ test("orphan-skill names each folder and offers a recoverable trash action", asy
     boxes.map((b) => stat(path.join(cfg, ".tidy", "trash", b, "files", "orphan-skill")).catch(() => null)),
   );
   assert.ok(found.some(Boolean), "the orphan skill sits in the trash and can be moved back");
+});
+
+test("malformed config entries are skipped instead of sinking the report", async () => {
+  const badBox = await mkdtemp(path.join(tmpdir(), "tidy-bad-"));
+  const oldXdg = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_CONFIG_HOME = badBox;
+  const badCfg = path.join(badBox, "magpie");
+  try {
+    await mkdir(badCfg, { recursive: true });
+    await writeFile(path.join(badCfg, "plugins.json"), JSON.stringify({
+      plugins: [null, { spec: null }, { spec: 5 }, { spec: "@scope/ok@1.0.0" }],
+    }));
+    await writeFile(path.join(badCfg, "providers.json"), JSON.stringify({ providers: [null, { id: "p1" }] }));
+    await writeFile(path.join(badCfg, "library.json"), JSON.stringify({
+      skills: [null, { name: "known" }],
+      mcp: [null, { name: "m1" }],
+      instructions: { sets: [null, "plain", { id: "i1" }] },
+    }));
+    const report = await scan();
+    assert.deepEqual(report.inventory.plugins.rows.map((r) => r.spec), ["@scope/ok@1.0.0"]);
+    assert.equal(report.inventory.providers.length, 1);
+    assert.equal(report.inventory.mcp.length, 1);
+    assert.equal(report.inventory.skills.library, 1);
+    assert.equal(report.inventory.instructions.sets, 2);
+  } finally {
+    if (oldXdg === undefined) delete process.env.XDG_CONFIG_HOME;
+    else process.env.XDG_CONFIG_HOME = oldXdg;
+    await rm(badBox, { recursive: true, force: true });
+  }
+});
+
+test("uninstall refuses an outside folder before changing plugins.json", async () => {
+  const file = path.join(cfg, "plugins.json");
+  const before = await readFile(file, "utf8");
+  await assert.rejects(() => uninstallPlugin("@scope/plug@latest", "/tmp"), /outside magpie's plugins directory/);
+  assert.equal(await readFile(file, "utf8"), before);
+});
+
+test("uninstall refuses Tidy's own non-npm spec forms", async () => {
+  await assert.rejects(() => uninstallPlugin("github:gandli/magpie-tidy"), /cannot uninstall itself/);
+  await assert.rejects(() => uninstallPlugin("./magpie-tidy"), /cannot uninstall itself/);
+});
+
+test("Tidy recognizes itself without claiming scoped namesakes", () => {
+  for (const spec of [
+    "magpie-tidy", "magpie-tidy@0.3.4", "npm:magpie-tidy@latest",
+    "github:gandli/magpie-tidy", "github:gandli/Magpie-Tidy", "github:gandli/magpie-tidy@v1",
+    "./magpie-tidy", "../magpie-tidy", "/tmp/magpie-tidy/",
+  ]) assert.equal(isTidySpec(spec), true, spec);
+  for (const spec of [
+    "@scope/magpie-tidy@1.2.3", "github:someone/magpie-tidy@v1", "magpie-tidy-extra", "other",
+  ]) assert.equal(isTidySpec(spec), false, spec);
+});
+
+test("uninstall refuses a renamed local clone whose manifest is Tidy", async () => {
+  const dir = path.join(cfg, "plugins", "node_modules", "my-tidy");
+  await mkdir(dir, { recursive: true });
+  await writeFile(path.join(dir, "package.json"), JSON.stringify({ name: "magpie-tidy", version: "0.3.4" }));
+  const before = await readFile(path.join(cfg, "plugins.json"), "utf8");
+  await assert.rejects(() => uninstallPlugin("./my-tidy", dir), /cannot uninstall itself/);
+  assert.equal(await readFile(path.join(cfg, "plugins.json"), "utf8"), before);
+  await rm(dir, { recursive: true, force: true });
+});
+
+test("trash-packages never moves Tidy's own package", async () => {
+  const own = path.join(cfg, "plugins", "node_modules", "magpie-tidy");
+  await mkdir(own, { recursive: true });
+  await writeFile(path.join(own, "package.json"), JSON.stringify({ name: "magpie-tidy", version: "0.3.4" }));
+  const changed = (await applyFix("trash-packages", { items: [{ label: "magpie-tidy" }] })).changed;
+  assert.deepEqual(changed, []);
+  assert.ok(await stat(path.join(own, "package.json")));
+  await rm(own, { recursive: true, force: true });
+});
+
+test("trash-packages refuses a package reached through a symlinked scope", async () => {
+  const outside = await mkdtemp(path.join(tmpdir(), "tidy-scope-"));
+  try {
+    await mkdir(path.join(outside, "victim"), { recursive: true });
+    await writeFile(path.join(outside, "victim", "keep.txt"), "keep");
+    const scope = path.join(cfg, "plugins", "node_modules", "@evil");
+    await symlink(outside, scope);
+    const changed = (await applyFix("trash-packages", { items: [{ label: "@evil/victim" }] })).changed;
+    assert.deepEqual(changed, []);
+    assert.equal(await readFile(path.join(outside, "victim", "keep.txt"), "utf8"), "keep");
+    await rm(scope, { force: true });
+  } finally {
+    await rm(outside, { recursive: true, force: true });
+  }
+});
+
+test("drop-fallbacks tolerates malformed provider entries", async () => {
+  const oddBox = await mkdtemp(path.join(tmpdir(), "tidy-prov-"));
+  const oldXdg = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_CONFIG_HOME = oddBox;
+  const oddCfg = path.join(oddBox, "magpie");
+  try {
+    await mkdir(oddCfg, { recursive: true });
+    await writeFile(path.join(oddCfg, "providers.json"), JSON.stringify({
+      providers: [null, 5, { id: "a", fallback: ["gone/x", "a/y"] }],
+    }));
+    const dropped = (await applyFix("drop-fallbacks")).changed;
+    assert.deepEqual(dropped, ["a → gone/x"]);
+    const saved = JSON.parse(await readFile(path.join(oddCfg, "providers.json"), "utf8"));
+    assert.deepEqual(saved.providers[2].fallback, ["a/y"]);
+  } finally {
+    if (oldXdg === undefined) delete process.env.XDG_CONFIG_HOME;
+    else process.env.XDG_CONFIG_HOME = oldXdg;
+    await rm(oddBox, { recursive: true, force: true });
+  }
+});
+
+test("scan marks a renamed local clone as Tidy itself", async () => {
+  const cloneBox = await mkdtemp(path.join(tmpdir(), "tidy-clone-"));
+  const oldXdg = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_CONFIG_HOME = cloneBox;
+  const cloneCfg = path.join(cloneBox, "magpie");
+  try {
+    const dir = path.join(cloneCfg, "plugins", "node_modules", "my-tidy");
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, "package.json"), JSON.stringify({ name: "magpie-tidy", version: "0.3.4" }));
+    await writeFile(path.join(cloneCfg, "plugins.json"), JSON.stringify({ plugins: [{ spec: "./my-tidy" }] }));
+    const report = await scan();
+    assert.equal(report.inventory.plugins.rows[0].self, true);
+  } finally {
+    if (oldXdg === undefined) delete process.env.XDG_CONFIG_HOME;
+    else process.env.XDG_CONFIG_HOME = oldXdg;
+    await rm(cloneBox, { recursive: true, force: true });
+  }
 });

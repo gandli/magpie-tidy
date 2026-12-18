@@ -12,10 +12,10 @@ import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import path from "node:path";
 
-const HOME = homedir();
+const home = () => homedir();
 
 export function configDir() {
-  const base = process.env.XDG_CONFIG_HOME || path.join(HOME, ".config");
+  const base = process.env.XDG_CONFIG_HOME || path.join(home(), ".config");
   return path.join(base, "magpie");
 }
 
@@ -53,6 +53,24 @@ async function listDir(dir) {
     return await readdir(dir, { withFileTypes: true });
   } catch {
     return [];
+  }
+}
+
+// Config files are hand-editable JSON: one null or odd entry must not take the
+// whole report down, so sections read fields defensively and skip bad rows.
+function isObject(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function objectList(values) {
+  return (Array.isArray(values) ? values : []).filter(isObject);
+}
+
+async function safeSection(fallback, work) {
+  try {
+    return await work();
+  } catch {
+    return typeof fallback === "function" ? fallback() : fallback;
   }
 }
 
@@ -100,6 +118,21 @@ export function specVersion(spec) {
   return at === -1 ? "" : s.slice(at + 1);
 }
 
+// Recognize Tidy itself however a user wrote the spec: npm name with a tag,
+// a github: shorthand, or a local folder ending in magpie-tidy.
+export function isTidySpec(spec) {
+  const raw = String(spec || "").trim();
+  if (!raw) return false;
+  const s = raw.replace(/^npm:/i, "");
+  if (/^magpie-tidy(?:@|$)/i.test(s)) return true;
+  if (/^github:gandli\/magpie-tidy(?:[#@].*)?$/i.test(s)) return true;
+  if (/^(?:github:|git\+|https?:)/i.test(s)) return false;
+  if (s.startsWith("@")) return false;
+  const clean = s.split("#")[0].replace(/\.git$/i, "").replace(/[\\/]+$/, "");
+  const tail = clean.split(/[\\/]/).pop() || "";
+  return tail.toLowerCase() === "magpie-tidy";
+}
+
 function pkgFile(dir) {
   return path.join(dir, "package.json");
 }
@@ -120,18 +153,22 @@ async function pluginsSection(cfg) {
   const sizes = await duSizes(root, [...installed]);
   const rows = [];
   for (const item of specs) {
-    const spec = item.spec || item;
+    const spec = typeof item === "string" ? item : item?.spec;
+    if (typeof spec !== "string" || !spec) continue;
+    const entry = isObject(item) ? item : {};
     const name = specPackage(spec);
     const dir = name ? path.join(root, name) : null;
-    const manifest = dir ? await readJson(pkgFile(dir)) : null;
+    const probe = dir || path.join(root, path.basename(spec.replace(/[?#].*$/, "").replace(/\.git$/i, "").replace(/[\\/]+$/, "")));
+    const manifest = await readJson(pkgFile(probe));
     rows.push({
       spec,
       name: name || spec,
+      self: isTidySpec(spec) || manifest?.name === "magpie-tidy",
       version: manifest?.version || "",
       want: specVersion(spec),
       installed: Boolean(manifest),
-      off: item.off === true,
-      options: item.options || null,
+      off: entry.off === true,
+      options: entry.options || null,
       size: name ? sizes[name] || 0 : 0,
       path: dir || "",
       description: manifest?.description || "",
@@ -161,11 +198,11 @@ async function pluginsSection(cfg) {
 
 async function providersSection(cfg) {
   const parsed = await readJson(path.join(cfg, "providers.json"));
-  const items = Array.isArray(parsed) ? parsed : parsed?.providers || [];
+  const items = objectList(Array.isArray(parsed) ? parsed : parsed?.providers);
   return items.map((p) => ({
-    id: p.id || "",
-    name: p.name || p.id || "",
-    chat: p.chat || p.base || "",
+    id: typeof p.id === "string" ? p.id : p.id == null ? "" : String(p.id),
+    name: typeof p.name === "string" ? p.name : typeof p.id === "string" ? p.id : p.id == null ? "" : String(p.id),
+    chat: typeof p.chat === "string" ? p.chat : typeof p.base === "string" ? p.base : "",
     keys: [].concat(p.key ? [p.key] : [], Array.isArray(p.keys) ? p.keys : []).length,
     off: p.off === true,
     plugin: Boolean(p.plugin),
@@ -176,27 +213,27 @@ async function providersSection(cfg) {
 
 async function mcpSection(cfg) {
   const lib = await readJson(path.join(cfg, "library.json"));
-  const list = Array.isArray(lib?.mcp) ? lib.mcp : [];
+  const list = objectList(lib?.mcp);
   return list.map((m) => ({
-    name: m.name || "",
-    transport: m.transport || (m.command ? "stdio" : "http"),
-    url: m.url || "",
-    command: m.command ? [m.command, ...(m.args || [])].join(" ") : "",
+    name: typeof m.name === "string" ? m.name : m.name == null ? "" : String(m.name),
+    transport: typeof m.transport === "string" ? m.transport : m.command ? "stdio" : "http",
+    url: typeof m.url === "string" ? m.url : "",
+    command: typeof m.command === "string" ? [m.command, ...(Array.isArray(m.args) ? m.args.map(String) : [])].join(" ") : "",
     agents: Array.isArray(m.agents) ? m.agents : [],
     local: m.local === true,
-    plugin: m.plugin || "",
+    plugin: typeof m.plugin === "string" ? m.plugin : "",
   }));
 }
 
 async function skillsSection(cfg) {
   const lib = await readJson(path.join(cfg, "library.json"));
-  const library = Array.isArray(lib?.skills) ? lib.skills : [];
+  const library = objectList(lib?.skills).filter((s) => typeof s.name === "string" && s.name);
   const names = new Set(library.map((s) => s.name));
-  const seen = lib?.seenSkills && typeof lib.seenSkills === "object" ? Object.keys(lib.seenSkills) : [];
+  const seen = lib?.seenSkills && typeof lib.seenSkills === "object" && !Array.isArray(lib.seenSkills) ? Object.keys(lib.seenSkills) : [];
   const dirs = [];
   for (const [agent, guesses] of Object.entries(SKILL_DIRS)) {
     for (const guess of guesses) {
-      const abs = path.join(HOME, guess);
+      const abs = path.join(home(), guess);
       if (!existsSync(abs)) continue;
       const entries = await listDir(abs);
       // magpie links most skills into place, so a link is a skill too.
@@ -214,7 +251,7 @@ async function skillsSection(cfg) {
       break;
     }
   }
-  return { library: library.length, seen: seen.length, dirs, names: [...names] };
+  return { library: library.length, seen: seen.length, libraryExists: existsSync(path.join(cfg, "library.json")), dirs, names: [...names] };
 }
 
 async function hashFile(file) {
@@ -231,7 +268,7 @@ async function skillDrift(dirs) {
   const seen = new Map();
   for (const entry of dirs) {
     for (const name of entry.skills || []) {
-      const base = name.includes("/") ? path.join(entry.dir, name) : path.join(entry.dir, name);
+      const base = path.join(entry.dir, name);
       const hash = await hashFile(path.join(base, "SKILL.md"));
       if (!hash) continue;
       const row = seen.get(name) || [];
@@ -260,7 +297,7 @@ async function assetsSection(cfg) {
   for (const [kind, guesses] of Object.entries(ASSET_PATHS)) {
     const dirs = [];
     for (const guess of guesses) {
-      const abs = guess.replace("{cfg}", cfg).replace(/^~/, HOME);
+      const abs = guess.replace("{cfg}", cfg).replace(/^~/, home());
       if (!existsSync(abs)) continue;
       const files = [];
       for (const e of await listDir(abs)) {
@@ -278,7 +315,11 @@ async function assetsSection(cfg) {
 // Instruction sets live twice: a row in library.json and a file in
 // library/instruction-sets/. Either half can go missing.
 async function instructionSection(cfg, lib) {
-  const sets = Array.isArray(lib?.instructions?.sets) ? lib.instructions.sets : [];
+  const idOf = (s) => (typeof s?.id === "string" && s.id ? s.id : typeof s?.name === "string" && s.name ? s.name : "");
+  const sets = (Array.isArray(lib?.instructions?.sets) ? lib.instructions.sets : [])
+    .map((s) => (typeof s === "string" ? { id: s } : s))
+    .filter((s) => isObject(s) && idOf(s))
+    .map((s) => ({ ...s, id: idOf(s) }));
   const dir = path.join(cfg, "library", "instruction-sets");
   const files = (await listDir(dir)).filter((e) => e.isFile() && /\.md$/i.test(e.name)).map((e) => e.name.replace(/\.md$/i, ""));
   const ids = new Set(sets.map((s) => String(s.id || s.name)));
@@ -293,10 +334,14 @@ async function instructionSection(cfg, lib) {
 
 // pi keeps its plugins as npm packages under ~/.pi/agent/npm.
 async function piSection() {
-  const root = path.join(HOME, ".pi", "agent", "npm");
+  const root = path.join(home(), ".pi", "agent", "npm");
   const manifest = await readJson(path.join(root, "package.json"));
-  if (!manifest) return null;
-  const declared = { ...manifest.dependencies, ...manifest.devDependencies };
+  if (!isObject(manifest)) return null;
+  const manifestDeps = (m) => (isObject(m) && isObject(m.dependencies) ? m.dependencies : {});
+  const declared = {
+    ...(isObject(manifest.dependencies) ? manifest.dependencies : {}),
+    ...(isObject(manifest.devDependencies) ? manifest.devDependencies : {}),
+  };
   const installed = {};
   const deps = new Set();
   for (const e of await listDir(path.join(root, "node_modules"))) {
@@ -308,23 +353,23 @@ async function piSection() {
       const m = await readJson(path.join(root, "node_modules", name, "package.json"));
       if (!m) continue;
       installed[name] = m.version || "";
-      for (const dep of Object.keys({ ...m.dependencies, ...m.optionalDependencies })) deps.add(dep);
+      for (const dep of Object.keys({ ...manifestDeps(m), ...(isObject(m.optionalDependencies) ? m.optionalDependencies : {}) })) deps.add(dep);
     }
   }
   return {
     root,
     declared,
     installed,
-    missing: Object.keys(declared).filter((n) => !(n in installed)),
+    missing: Object.keys(declared).filter((n) => !Object.hasOwn(installed, n)),
     // Something another package needs is not a leftover, even if nobody listed it.
-    extra: Object.keys(installed).filter((n) => !(n in declared) && !deps.has(n)),
+    extra: Object.keys(installed).filter((n) => !Object.hasOwn(declared, n) && !deps.has(n)),
   };
 }
 
 // Claude Code keeps its plugin checkouts and marketplace metadata under
 // ~/.claude/plugins. List what is actually there so it shows up in inventory.
 async function claudePluginsSection() {
-  const root = path.join(HOME, ".claude", "plugins");
+  const root = path.join(home(), ".claude", "plugins");
   const entries = (await listDir(root))
     .filter((e) => !e.name.startsWith("."))
     .map((e) => ({ name: e.name, path: path.join(root, e.name), dir: e.isDirectory(), link: e.isSymbolicLink() }));
@@ -379,6 +424,7 @@ async function diskSection(cfg) {
   return {
     conversationsMB: Math.round((conversations / 1e6) * 10) / 10,
     conversationFiles: files,
+    logsExists: existsSync(path.join(cfg, "gateway-conversations")),
     backups: backups.map((b) => b.name),
   };
 }
@@ -405,23 +451,26 @@ export async function scan() {
   const cfg = configDir();
   const library = await readJson(path.join(cfg, "library.json"));
   const [plugins, providers, mcp, skills, disk, assets, pi, claudePlugins] = await Promise.all([
-    pluginsSection(cfg),
-    providersSection(cfg),
-    mcpSection(cfg),
-    skillsSection(cfg),
-    diskSection(cfg),
-    assetsSection(cfg),
-    piSection(),
-    claudePluginsSection(),
+    safeSection({ file: path.join(cfg, "plugins.json"), rows: [], extra: [], total: 0 }, () => pluginsSection(cfg)),
+    safeSection([], () => providersSection(cfg)),
+    safeSection([], () => mcpSection(cfg)),
+    safeSection({ library: 0, seen: 0, dirs: [], names: [] }, () => skillsSection(cfg)),
+    safeSection({ conversationsMB: 0, conversationFiles: 0, logsExists: false, backups: [] }, () => diskSection(cfg)),
+    safeSection({ subagents: [], commands: [], rules: [] }, () => assetsSection(cfg)),
+    safeSection(null, () => piSection()),
+    safeSection({ root: path.join(home(), ".claude", "plugins"), exists: false, entries: [] }, () => claudePluginsSection()),
   ]);
-  const instructions = await instructionSection(cfg, library);
-  const drift = await skillDrift(skills.dirs);
+  const instructions = await safeSection(
+    { sets: [], files: [], missingFiles: [], leftoverFiles: [] },
+    () => instructionSection(cfg, library),
+  );
+  const drift = await safeSection([], () => skillDrift(skills.dirs));
   const pluginRoot = path.join(cfg, "plugins", "node_modules");
-  const links = [
+  const links = await safeSection([], async () => [
     ...(await brokenLinks(pluginRoot)),
     ...(pi ? await brokenLinks(path.join(pi.root, "node_modules")) : []),
-    ...(await brokenLinks(path.join(HOME, ".claude", "plugins"))),
-  ];
+    ...(await brokenLinks(path.join(home(), ".claude", "plugins"))),
+  ]);
   const ids = new Set(providers.map((p) => p.id));
   const findings = [];
 
@@ -668,7 +717,7 @@ export async function scan() {
         "medium",
         { zh: "pi 插件写了却没装上", en: "pi plugins listed but not installed" },
         { zh: "~/.pi/agent/npm/package.json 里声明了这些包，node_modules 里却没有——pi 启动时这行配置等于没有。", en: "package.json under ~/.pi/agent/npm declares these, node_modules doesn't have them: on start pi behaves as if the line weren't there." },
-        pi.missing.map((name) => ({ label: name, extra: pi.declared[name], path: path.join(HOME, ".pi", "agent", "npm", "package.json") })),
+        pi.missing.map((name) => ({ label: name, extra: pi.declared[name], path: path.join(home(), ".pi", "agent", "npm", "package.json") })),
         null,
       ),
     );
@@ -715,7 +764,7 @@ export async function scan() {
   }
 
   // The agents' own leftovers: caches, versions, sessions, worktrees.
-  const tools = await cleanup();
+  const tools = await safeSection({ tools: [], items: [] }, () => cleanup());
   for (const item of tools.items) {
     // Stable across scans, and the only thing the page may name when asking
     // the server to move something: the server looks the path up itself.
@@ -818,15 +867,15 @@ export async function scan() {
   findings.sort((a, b) => order[a.severity] - order[b.severity]);
 
   const instructionDir = path.join(cfg, "library", "instruction-sets");
-  const piRoot = pi ? pi.root : path.join(HOME, ".pi", "agent", "npm");
+  const piRoot = pi ? pi.root : path.join(home(), ".pi", "agent", "npm");
   const piRows = pi
     ? [...new Set([...Object.keys(pi.declared), ...pi.extra])]
         .map((name) => ({
           name,
-          want: pi.declared[name] || "",
-          version: pi.installed[name] || "",
-          declared: name in pi.declared,
-          installed: name in pi.installed,
+          want: Object.hasOwn(pi.declared, name) ? pi.declared[name] : "",
+          version: Object.hasOwn(pi.installed, name) ? pi.installed[name] : "",
+          declared: Object.hasOwn(pi.declared, name),
+          installed: Object.hasOwn(pi.installed, name),
           extra: pi.extra.includes(name),
           path: path.join(piRoot, "node_modules", name),
         }))
@@ -842,7 +891,12 @@ export async function scan() {
       plugins,
       providers,
       mcp,
-      skills: { library: skills.library, seen: skills.seen, dirs: skills.dirs.map(({ agent, dir, count }) => ({ agent, dir, count })) },
+      skills: {
+        library: skills.library,
+        seen: skills.seen,
+        libraryExists: skills.libraryExists === true,
+        dirs: skills.dirs.map(({ agent, dir, count }) => ({ agent, dir, count })),
+      },
       assets: assetCounts,
       assetDirs: assets,
       instructions: {
@@ -851,6 +905,7 @@ export async function scan() {
         missingFiles: instructions.missingFiles,
         leftoverFiles: instructions.leftoverFiles,
         dir: instructionDir,
+        dirExists: existsSync(instructionDir),
         libraryPath: path.join(cfg, "library.json"),
         rows: [
           ...instructions.sets.map((item) => {
@@ -863,7 +918,7 @@ export async function scan() {
       },
       pi: {
         declared: pi ? Object.keys(pi.declared).length : 0,
-        installed: pi ? Object.keys(pi.declared).filter((name) => name in pi.installed).length : 0,
+        installed: pi ? Object.keys(pi.declared).filter((name) => Object.hasOwn(pi.installed, name)).length : 0,
         root: piRoot,
         exists: Boolean(pi),
         missing: pi ? pi.missing : [],
