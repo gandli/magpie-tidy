@@ -1,6 +1,6 @@
 {
   "name": "magpie-tidy",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "type": "module",
   "main": "./index.mjs",
   "description": "What piled up in your agents and in magpie: plugins, MCP servers, skills, providers and logs, who left them, and what is safe to put back",

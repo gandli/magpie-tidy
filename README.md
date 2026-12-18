@@ -74,6 +74,8 @@ node index.mjs 3489    # standalone page service at http://127.0.0.1:3489/
 node --test            # 26 tests: scan, fixes, cleanup items, page service
 ```
 
+Publishing is automated: a GitHub Release runs `publish.yml`, which tests and publishes to npm through npm trusted publishing (GitHub OIDC). `workflow_dispatch` runs the same job by hand.
+
 The package has no runtime dependencies. The page is plain HTML/CSS/JS in `page/`; the host part (`index.mjs`) exports `{ id, server }`, where `server(input, options)` starts the local service, and `src/` holds `scan.mjs`, `tools.mjs`, `fixes.mjs` and `server.mjs`.
 
 ## License
