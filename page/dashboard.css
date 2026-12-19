@@ -141,13 +141,17 @@ h2 { font-size: 13px; font-weight: 600; margin: 0; }
   transition: background .12s var(--ease);
 }
 .finding-row:hover { background: var(--card-2); }
+.finding-icon { width: 16px; height: 16px; flex: none; display: grid; place-content: center; margin-top: 1px; color: var(--medium); }
+.finding.high .finding-icon { color: var(--high); }
+.finding.suggest .finding-icon { color: var(--muted); }
+.finding-icon svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .finding-row .chev {
-  width: 14px; flex: none; color: var(--muted); font-size: 12px; padding-top: 2px;
-  transition: transform .12s var(--ease);
+  width: 6px; height: 6px; flex: none; margin: 6px 4px 0 2px;
+  border-right: 1.4px solid var(--muted); border-bottom: 1.4px solid var(--muted);
+  transform: rotate(-45deg); transition: transform .18s var(--ease);
 }
-.finding.open .finding-row .chev { transform: rotate(90deg); }
-.dot { width: 7px; height: 7px; border-radius: 50%; flex: none; margin-top: 6px; background: var(--high); }
-.finding.suggest .dot { background: transparent; border: 1.5px solid var(--pill-line); }
+.finding.open .finding-row .chev { transform: rotate(45deg); }
+.finding.done .finding-icon { color: var(--muted); }
 .finding-main { flex: 1; min-width: 0; }
 .finding-title { display: block; font-weight: 550; font-size: 13.5px; }
 .finding.suggest .finding-title { font-weight: 500; }

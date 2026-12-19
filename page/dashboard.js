@@ -337,21 +337,32 @@ function evidence(f) {
   return wrap;
 }
 
+function findingGlyph(f) {
+  return severity(f)
+    ? icon(["M10 3.4 17.2 15.7a1 1 0 0 1-.86 1.5H3.66a1 1 0 0 1-.86-1.5L10 3.4Z", "M10 8v3.2", "M10 13.7h.01"])
+    : icon(["M7.5 11.4a4.3 4.3 0 1 1 5 0c-.4.5-.6 1.1-.6 1.9H8.1c0-.8-.2-1.4-.6-1.9Z", "M8.2 15.7h3.6"]);
+}
+
 function findingRow(f) {
-  const item = el("article", `finding ${severity(f) ? "problem" : "suggest"}`);
+  const problem = severity(f);
+  const level = problem ? (f.severity === "high" ? "high" : "medium") : "suggest";
+  const item = el("article", `finding ${problem ? "problem" : "suggest"} ${level}`);
   item.dataset.id = f.id;
-  item.dataset.kind = severity(f) ? "problems" : "suggestions";
+  item.dataset.kind = problem ? "problems" : "suggestions";
   if (applied.has(f.id)) item.classList.add("done");
   if (open.has(f.id)) item.classList.add("open");
 
   const row = el("button", "finding-row");
   row.type = "button";
+  const glyph = el("span", "finding-icon");
+  glyph.append(findingGlyph(f));
   const main = el("span", "finding-main");
   const firstExtra = f.items?.length ? pick(f.items[0].extra) : "";
   const sub = f.items?.length ? `${T.items(f.items.length)} · ${pick(f.items[0].label)}${firstExtra ? ` ${firstExtra}` : ""}` : "";
   main.append(el("span", "finding-title", pick(f.title)), el("span", "where", sub));
-  row.append(el("span", "chev", "›"), el("span", "dot"), main);
+  row.append(glyph, main);
   if (applied.has(f.id)) row.append(el("span", "finding-state", `✓ ${T.applied}`));
+  row.append(el("span", "chev"));
   row.addEventListener("click", () => {
     if (open.has(f.id)) open.delete(f.id);
     else open.add(f.id);
